@@ -1,0 +1,656 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Organization Mail Merge — Outlook Web (MSAL + Graph + SheetJS)</title>
+  <!-- MSAL Browser v2.35.0 (Official Microsoft CDN build for zero-build HTML apps) -->
+  <script src="https://alcdn.msauth.net/browser/2.35.0/js/msal-browser.min.js"></script>
+  <!-- SheetJS for .xlsx, .xls, and .csv parsing directly in the browser -->
+  <script src="https://cdn.sheetjs.com/xlsx-latest/package/dist/xlsx.full.min.js"></script>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --card: #111827;
+      --card-2: #1f2937;
+      --border: #334155;
+      --text: #f3f4f6;
+      --muted: #9ca3af;
+      --accent: #3b82f6;
+      --accent-hover: #2563eb;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --err: #ef4444;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); padding: 20px; line-height: 1.45; }
+    .container { max-width: 1020px; margin: 0 auto; display: grid; gap: 16px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 18px 20px; }
+    h1 { margin: 0 0 4px; font-size: 1.4rem; }
+    h2 { margin: 0 0 12px; font-size: 1.05rem; color: #e5e7eb; display: flex; align-items: center; gap: 8px; }
+    .badge { font-size: 0.72rem; padding: 2px 8px; border-radius: 99px; background: #1e3a8a; color: #bfdbfe; font-weight: 600; }
+    p.muted { margin: 0; color: var(--muted); font-size: 0.88rem; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+    .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    label { display: block; font-size: 0.82rem; color: var(--muted); margin: 0 0 4px; font-weight: 500; }
+    input[type="text"], input[type="email"], input[type="number"], select, textarea {
+      width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--border);
+      border-radius: 6px; padding: 8px 10px; font-size: 0.9rem;
+    }
+    textarea { min-height: 140px; resize: vertical; }
+    input[type="file"] { font-size: 0.85rem; color: var(--muted); width: 100%; }
+    button {
+      background: var(--accent); color: #fff; border: none; border-radius: 6px;
+      padding: 9px 15px; font-weight: 600; cursor: pointer; font-size: 0.88rem; transition: 0.15s;
+    }
+    button:hover:not(:disabled) { background: var(--accent-hover); }
+    button.secondary { background: var(--card-2); border: 1px solid var(--border); }
+    button.secondary:hover:not(:disabled) { background: #374151; }
+    button.danger { background: var(--err); }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .pill {
+      display: inline-block; padding: 3px 9px; border-radius: 99px;
+      background: var(--bg); border: 1px solid var(--border);
+      font-size: 0.78rem; color: #93c5fd; margin: 2px 4px 2px 0; cursor: pointer;
+    }
+    .pill:hover { border-color: var(--accent); }
+    .progress-outer { width: 100%; height: 18px; background: var(--bg); border: 1px solid var(--border); border-radius: 99px; overflow: hidden; margin: 8px 0; }
+    .progress-inner { height: 100%; width: 0%; background: linear-gradient(90deg, #3b82f6, #22c55e); transition: width 0.25s ease; }
+    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin: 10px 0; }
+    .stat { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
+    .stat .val { font-size: 1.25rem; font-weight: 700; }
+    .stat .lbl { font-size: 0.76rem; color: var(--muted); }
+    .table-wrap { max-height: 200px; overflow: auto; margin-top: 10px; border: 1px solid var(--border); border-radius: 6px; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.8rem; }
+    th, td { border-bottom: 1px solid var(--border); padding: 6px 8px; text-align: left; }
+    th { background: var(--bg); position: sticky; top: 0; }
+    #log {
+      background: #020617; border: 1px solid var(--border); border-radius: 6px;
+      padding: 10px; max-height: 240px; overflow: auto;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.78rem; white-space: pre-wrap;
+    }
+    .ok { color: var(--ok); }
+    .warn { color: var(--warn); }
+    .err { color: var(--err); }
+    .hidden { display: none !important; }
+    .note { font-size: 0.8rem; color: var(--muted); margin-top: 6px; }
+  </style>
+</head>
+<body>
+<div class="container">
+
+  <!-- Header & Auth -->
+  <div class="card">
+    <div class="row" style="justify-content: space-between;">
+      <div>
+        <h1>Outlook Web Mail Merge <span class="badge">Org Edition</span></h1>
+        <p class="muted">100% browser-based. Your Excel/CSV and attachments never leave your computer.</p>
+      </div>
+      <div class="row">
+        <button id="btnSignIn">Sign in with Microsoft</button>
+        <button id="btnSignOut" class="secondary hidden">Sign out</button>
+      </div>
+    </div>
+    <p id="authStatus" class="note">Not signed in.</p>
+  </div>
+
+  <!-- 1. Quick Entra ID Setup (Configurable without editing code) -->
+  <div class="card">
+    <h2>1. App Configuration <span class="badge">Saved in your browser</span></h2>
+    <div class="grid">
+      <div>
+        <label>Microsoft Entra Application (Client) ID</label>
+        <input type="text" id="clientId" placeholder="e.g. 12345678-abcd-ef01-2345-6789abcdef01" />
+      </div>
+      <div>
+        <label>Tenant ID (or "common" for any org/personal)</label>
+        <input type="text" id="tenantId" placeholder="your-tenant-id or common" value="common" />
+      </div>
+      <div style="display:flex; align-items:flex-end;">
+        <button id="btnSaveConfig" class="secondary" style="width:100%;">Save Config</button>
+      </div>
+    </div>
+    <p class="note">Redirect URI for Entra ID (SPA): <code id="redirectHint"></code></p>
+  </div>
+
+  <!-- 2. Sender Inbox -->
+  <div class="card">
+    <h2>2. Sender Inbox (Primary or Shared / Group Mailbox)</h2>
+    <div class="grid">
+      <div>
+        <label>Send From</label>
+        <select id="fromSelect"></select>
+      </div>
+      <div>
+        <label>Add Shared / Group Mailbox (requires Send As permission)</label>
+        <div class="row" style="flex-wrap: nowrap;">
+          <input type="email" id="newSharedEmail" placeholder="team@yourcompany.com" />
+          <button type="button" id="btnAddShared" class="secondary">Add</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3. Upload Spreadsheet & Map Columns -->
+  <div class="card">
+    <h2>3. Upload Recipients (.xlsx / .xls / .csv) & Map Columns</h2>
+    <div class="grid">
+      <div>
+        <label>Spreadsheet File</label>
+        <input type="file" id="sheetFile" accept=".xlsx,.xls,.csv" />
+      </div>
+      <div>
+        <label>Email Column (Required)</label>
+        <select id="emailCol"></select>
+      </div>
+      <div>
+        <label>First Name Column (Optional)</label>
+        <select id="firstNameCol"><option value="">— None —</option></select>
+      </div>
+      <div>
+        <label>Salutation Column (Optional, e.g. Mr./Ms./Dr.)</label>
+        <select id="salutationCol"><option value="">— None —</option></select>
+      </div>
+      <div>
+        <label>Custom / Individual Details Column (Optional)</label>
+        <select id="customCol"><option value="">— None —</option></select>
+      </div>
+      <div>
+        <label>Default Greeting (used if no Salutation col)</label>
+        <select id="greetingPicker">
+          <option value="Hi">Hi</option>
+          <option value="Dear">Dear</option>
+          <option value="Hello">Hello</option>
+          <option value="">(None)</option>
+        </select>
+      </div>
+    </div>
+    <div id="tokenBar" style="margin-top:10px;"></div>
+    <div id="previewWrap" class="table-wrap hidden">
+      <table id="previewTable"></table>
+    </div>
+  </div>
+
+  <!-- 4. Attachments -->
+  <div class="card">
+    <h2>4. Attachments (Optional)</h2>
+    <div class="grid">
+      <div>
+        <label>Common Attachment(s) — sent to everyone (max ~3 MB total per email)</label>
+        <input type="file" id="commonFiles" multiple />
+      </div>
+      <div>
+        <label>Per-Row Attachment Column (Optional, filename match)</label>
+        <select id="attachCol"><option value="">— None —</option></select>
+      </div>
+      <div>
+        <label>Select Per-Row Files (matched by exact filename)</label>
+        <input type="file" id="perRowFiles" multiple />
+      </div>
+    </div>
+  </div>
+
+  <!-- 5. Batching & Throttling Settings -->
+  <div class="card">
+    <h2>5. Batching & Delay Settings (Configurable)</h2>
+    <div class="grid">
+      <div>
+        <label>Batch Size (emails per batch)</label>
+        <input type="number" id="batchSize" value="50" min="1" />
+      </div>
+      <div>
+        <label>Delay Between Emails (seconds)</label>
+        <input type="number" id="delayBetweenEmails" value="4" min="0" step="0.5" />
+      </div>
+      <div>
+        <label>Delay Between Batches (minutes)</label>
+        <input type="number" id="delayBetweenBatches" value="2" min="0" step="0.5" />
+      </div>
+    </div>
+    <p class="note">Default: 50 emails per batch, 4 seconds between each email, 2 minutes pause between batches.</p>
+  </div>
+
+  <!-- 6. Compose Email -->
+  <div class="card">
+    <h2>6. Compose Email Template</h2>
+    <label>Subject (supports <code>{{ColumnName}}</code>, <code>{{GreetingLine}}</code>, <code>{{FirstName}}</code>, <code>{{CustomDetails}}</code>)</label>
+    <input type="text" id="subject" placeholder="Hello {{FirstName}}, quick update" />
+    <label style="margin-top:10px;">Email Body (plain text or basic HTML; newlines are preserved automatically)</label>
+    <textarea id="body" placeholder="{{GreetingLine}},&#10;&#10;{{CustomDetails}}&#10;&#10;Please find the attached document.&#10;&#10;Best regards,"></textarea>
+    <div class="row" style="margin-top:12px;">
+      <button id="btnTest" class="secondary" disabled>Send Test (Row 1 to Myself)</button>
+      <button id="btnSendAll" disabled>Start Mail Merge</button>
+      <button id="btnStop" class="danger hidden">Stop After Current Email</button>
+      <button id="btnCheckBounces" class="secondary" disabled>Check Bounce / NDR Rate</button>
+    </div>
+  </div>
+
+  <!-- 7. Live Progress & Bounce Stats -->
+  <div class="card">
+    <h2>7. Live Progress & Bounce Report</h2>
+    <div class="progress-outer"><div id="progressBar" class="progress-inner"></div></div>
+    <div class="stats">
+      <div class="stat"><div class="val" id="statPct">0%</div><div class="lbl">Completion</div></div>
+      <div class="stat"><div class="val ok" id="statSent">0 / 0</div><div class="lbl">Sent</div></div>
+      <div class="stat"><div class="val err" id="statFailed">0</div><div class="lbl">Send Errors</div></div>
+      <div class="stat"><div class="val warn" id="statBounces">0 (0%)</div><div class="lbl">Detected Bounces (NDR)</div></div>
+    </div>
+    <p id="statusLine" class="muted">Waiting to start.</p>
+    <label style="margin-top:10px;">Live Activity Log</label>
+    <div id="log">Ready.</div>
+  </div>
+
+</div>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  const SCOPES = ["User.Read", "Mail.Send", "Mail.Send.Shared", "Mail.Read"];
+  let msalInstance = null;
+  let account = null;
+  let rows = [];
+  let headers = [];
+  let perRowFileMap = new Map();
+  let stopRequested = false;
+  let sentRecipients = [];
+
+  $("redirectHint").textContent = window.location.href.split("#")[0].split("?")[0];
+
+  function log(msg, cls = "") {
+    const line = document.createElement("div");
+    if (cls) line.className = cls;
+    line.textContent = `[${new Date().toLocaleTimeString()}] ${msg}`;
+    $("log").appendChild(line);
+    $("log").scrollTop = $("log").scrollHeight;
+  }
+
+  // --- Config Persistence ---
+  function loadConfig() {
+    $("clientId").value = localStorage.getItem("mm_client_id") || "";
+    $("tenantId").value = localStorage.getItem("mm_tenant_id") || "common";
+  }
+
+  function initMsal() {
+    const clientId = $("clientId").value.trim();
+    const tenantId = $("tenantId").value.trim() || "common";
+    if (!clientId) return false;
+    msalInstance = new msal.PublicClientApplication({
+      auth: {
+        clientId,
+        authority: `https://login.microsoftonline.com/${tenantId}`,
+        redirectUri: window.location.href.split("#")[0].split("?")[0]
+      },
+      cache: { cacheLocation: "sessionStorage", storeAuthStateInCookie: false }
+    });
+    return true;
+  }
+
+  $("btnSaveConfig").onclick = () => {
+    localStorage.setItem("mm_client_id", $("clientId").value.trim());
+    localStorage.setItem("mm_tenant_id", $("tenantId").value.trim() || "common");
+    initMsal();
+    log("Configuration saved to browser.", "ok");
+  };
+
+  // --- Sender List ---
+  function loadSenderList(primaryEmail) {
+    const saved = JSON.parse(localStorage.getItem("mm_shared_mailboxes") || "[]");
+    const sel = $("fromSelect");
+    sel.innerHTML = "";
+    const list = [primaryEmail, ...saved.filter(e => e.toLowerCase() !== primaryEmail.toLowerCase())];
+    list.forEach(addr => {
+      const opt = document.createElement("option");
+      opt.value = addr;
+      opt.textContent = addr === primaryEmail ? `${addr} (Primary)` : `${addr} (Shared/Group)`;
+      sel.appendChild(opt);
+    });
+  }
+
+  $("btnAddShared").onclick = () => {
+    const email = $("newSharedEmail").value.trim();
+    if (!email || !email.includes("@")) return alert("Enter a valid email address.");
+    const saved = JSON.parse(localStorage.getItem("mm_shared_mailboxes") || "[]");
+    if (!saved.includes(email)) {
+      saved.push(email);
+      localStorage.setItem("mm_shared_mailboxes", JSON.stringify(saved));
+    }
+    $("newSharedEmail").value = "";
+    loadSenderList(account ? account.username : email);
+  };
+
+  // --- Auth ---
+  async function boot() {
+    loadConfig();
+    if (!initMsal()) return;
+    try {
+      await msalInstance.handleRedirectPromise();
+      const accts = msalInstance.getAllAccounts();
+      if (accts.length > 0) {
+        account = accts[0];
+        onSignedIn();
+      }
+    } catch (e) {
+      log(`Auth init note: ${e.message}`, "warn");
+    }
+  }
+
+  function onSignedIn() {
+    $("btnSignIn").classList.add("hidden");
+    $("btnSignOut").classList.remove("hidden");
+    $("authStatus").textContent = `Signed in as ${account.username}`;
+    loadSenderList(account.username);
+    updateButtons();
+  }
+
+  $("btnSignIn").onclick = async () => {
+    if (!initMsal()) {
+      return alert("Please enter your Microsoft Entra Application (Client) ID in Section 1 and click Save Config.");
+    }
+    try {
+      const res = await msalInstance.loginPopup({ scopes: SCOPES });
+      account = res.account;
+      onSignedIn();
+      log(`Signed in as ${account.username}`, "ok");
+    } catch (e) {
+      log(`Sign-in failed: ${e.message}`, "err");
+    }
+  };
+
+  $("btnSignOut").onclick = () => {
+    if (msalInstance && account) msalInstance.logoutPopup({ account });
+  };
+
+  async function getToken() {
+    try {
+      const res = await msalInstance.acquireTokenSilent({ scopes: SCOPES, account });
+      return res.accessToken;
+    } catch {
+      const res = await msalInstance.acquireTokenPopup({ scopes: SCOPES });
+      return res.accessToken;
+    }
+  }
+
+  // --- Spreadsheet Upload & Column Mapping ---
+  $("sheetFile").onchange = async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const data = await file.arrayBuffer();
+    const wb = XLSX.read(data, { type: "array" });
+    const ws = wb.Sheets[wb.SheetNames[0]];
+    rows = XLSX.utils.sheet_to_json(ws, { defval: "" });
+    if (!rows.length) return log("Spreadsheet appears empty.", "err");
+
+    headers = Object.keys(rows[0]);
+    const emailSel = $("emailCol");
+    const fnSel = $("firstNameCol");
+    const salSel = $("salutationCol");
+    const custSel = $("customCol");
+    const attSel = $("attachCol");
+
+    emailSel.innerHTML = "";
+    fnSel.innerHTML = `<option value="">— None —</option>`;
+    salSel.innerHTML = `<option value="">— None —</option>`;
+    custSel.innerHTML = `<option value="">— None —</option>`;
+    attSel.innerHTML = `<option value="">— None —</option>`;
+
+    headers.forEach(h => {
+      emailSel.add(new Option(h, h));
+      fnSel.add(new Option(h, h));
+      salSel.add(new Option(h, h));
+      custSel.add(new Option(h, h));
+      attSel.add(new Option(h, h));
+      if (/mail/i.test(h)) emailSel.value = h;
+      if (/first/i.test(h)) fnSel.value = h;
+      if (/salut|title|prefix/i.test(h)) salSel.value = h;
+      if (/detail|note|custom|message|info/i.test(h)) custSel.value = h;
+      if (/attach|file|pdf/i.test(h)) attSel.value = h;
+    });
+
+    const tb = $("tokenBar");
+    tb.innerHTML = `<span class="muted" style="font-size:0.78rem;">Click to insert into body: </span>`;
+    ["GreetingLine", "FirstName", "CustomDetails", ...headers].forEach(tok => {
+      const pill = document.createElement("span");
+      pill.className = "pill";
+      pill.textContent = `{{${tok}}}`;
+      pill.onclick = () => { $("body").value += `{{${tok}}}`; };
+      tb.appendChild(pill);
+    });
+
+    const tbl = $("previewTable");
+    tbl.innerHTML =
+      `<thead><tr>${headers.map(h => `<th>${h}</th>`).join("")}</tr></thead>` +
+      `<tbody>${rows.slice(0, 8).map(r => `<tr>${headers.map(h => `<td>${String(r[h] ?? "")}</td>`).join("")}</tr>`).join("")}</tbody>`;
+    $("previewWrap").classList.remove("hidden");
+    $("statSent").textContent = `0 / ${rows.length}`;
+    log(`Loaded ${rows.length} rows from "${file.name}".`, "ok");
+    updateButtons();
+  };
+
+  $("perRowFiles").onchange = (e) => {
+    perRowFileMap.clear();
+    Array.from(e.target.files).forEach(f => perRowFileMap.set(f.name.toLowerCase(), f));
+    log(`Indexed ${perRowFileMap.size} per-row attachment file(s).`);
+  };
+
+  function updateButtons() {
+    const ready = !!account && rows.length > 0;
+    $("btnTest").disabled = !ready;
+    $("btnSendAll").disabled = !ready;
+    $("btnCheckBounces").disabled = !account;
+  }
+
+  // --- Template Rendering ---
+  function buildGreeting(row) {
+    const greeting = $("greetingPicker").value.trim();
+    const salCol = $("salutationCol").value;
+    const fnCol = $("firstNameCol").value;
+    const sal = salCol ? String(row[salCol] || "").trim() : "";
+    const fn = fnCol ? String(row[fnCol] || "").trim() : "";
+    const parts = [greeting, sal, fn].filter(Boolean);
+    return parts.length ? parts.join(" ") : "Hello";
+  }
+
+  function renderTemplate(str, row) {
+    const fnCol = $("firstNameCol").value;
+    const custCol = $("customCol").value;
+    let out = str
+      .replace(/\{\{\s*GreetingLine\s*\}\}/gi, buildGreeting(row))
+      .replace(/\{\{\s*FirstName\s*\}\}/gi, fnCol ? String(row[fnCol] ?? "") : "")
+      .replace(/\{\{\s*CustomDetails\s*\}\}/gi, custCol ? String(row[custCol] ?? "") : "");
+    return out.replace(/\{\{\s*([^}]+?)\s*\}\}/g, (_, key) => row[key] ?? "");
+  }
+
+  // --- Attachments ---
+  function fileToGraphAttachment(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        resolve({
+          "@odata.type": "#microsoft.graph.fileAttachment",
+          name: file.name,
+          contentType: file.type || "application/octet-stream",
+          contentBytes: reader.result.split(",")[1]
+        });
+      };
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function buildAttachments(row) {
+    const list = [];
+    for (const f of Array.from($("commonFiles").files)) {
+      list.push(await fileToGraphAttachment(f));
+    }
+    const attCol = $("attachCol").value;
+    if (attCol && row[attCol]) {
+      const fname = String(row[attCol]).trim().toLowerCase();
+      const matched = perRowFileMap.get(fname);
+      if (!matched) throw new Error(`Missing per-row file: "${row[attCol]}"`);
+      list.push(await fileToGraphAttachment(matched));
+    }
+    return list;
+  }
+
+  // --- Send via Microsoft Graph ---
+  async function sendOne(token, toAddr, row) {
+    const fromAddr = $("fromSelect").value;
+    const isShared = fromAddr.toLowerCase() !== account.username.toLowerCase();
+    const subject = renderTemplate($("subject").value, row);
+    const bodyHtml = renderTemplate($("body").value, row).replace(/\n/g, "<br>");
+    const attachments = await buildAttachments(row);
+
+    const payload = {
+      message: {
+        subject,
+        body: { contentType: "HTML", content: bodyHtml },
+        toRecipients: [{ emailAddress: { address: toAddr } }],
+        attachments
+      },
+      saveToSentItems: true
+    };
+    if (isShared) payload.message.from = { emailAddress: { address: fromAddr } };
+
+    const res = await fetch("https://graph.microsoft.com/v1.0/me/sendMail", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+    if (!res.ok) throw new Error(`Graph ${res.status}: ${await res.text()}`);
+  }
+
+  const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
+  function updateProgress(done, total, sent, failed) {
+    const pct = total ? Math.round((done / total) * 100) : 0;
+    $("progressBar").style.width = `${pct}%`;
+    $("statPct").textContent = `${pct}%`;
+    $("statSent").textContent = `${sent} / ${total}`;
+    $("statFailed").textContent = `${failed}`;
+  }
+
+  // --- Test Send ---
+  $("btnTest").onclick = async () => {
+    try {
+      const token = await getToken();
+      await sendOne(token, account.username, rows[0]);
+      log(`Test email sent to ${account.username} using Row 1.`, "ok");
+    } catch (e) {
+      log(`Test failed: ${e.message}`, "err");
+    }
+  };
+
+  // --- Stop Button ---
+  $("btnStop").onclick = () => {
+    stopRequested = true;
+    $("statusLine").textContent = "Stopping after current email...";
+  };
+
+  // --- Full Batched Send ---
+  $("btnSendAll").onclick = async () => {
+    const emailCol = $("emailCol").value;
+    const batchSize = Math.max(1, parseInt($("batchSize").value, 10) || 50);
+    const delaySec = Math.max(0, parseFloat($("delayBetweenEmails").value) || 0);
+    const batchDelayMin = Math.max(0, parseFloat($("delayBetweenBatches").value) || 0);
+
+    if (!confirm(`Send ${rows.length} emails in batches of ${batchSize} (${delaySec}s/email, ${batchDelayMin}m between batches)?`)) return;
+
+    stopRequested = false;
+    sentRecipients = [];
+    $("btnSendAll").disabled = true;
+    $("btnStop").classList.remove("hidden");
+
+    const token = await getToken();
+    let sent = 0, failed = 0, done = 0;
+
+    for (let i = 0; i < rows.length; i++) {
+      if (stopRequested) {
+        log(`Stopped by user at ${done}/${rows.length}.`, "warn");
+        break;
+      }
+
+      const row = rows[i];
+      const toAddr = String(row[emailCol] || "").trim();
+      const batchNum = Math.floor(i / batchSize) + 1;
+      $("statusLine").textContent = `Batch ${batchNum} — Sending to ${toAddr || "(empty)"} (${i + 1} of ${rows.length})...`;
+
+      if (!toAddr) {
+        failed++; done++;
+        log(`Row ${i + 1}: Skipped (empty email).`, "err");
+      } else {
+        try {
+          await sendOne(token, toAddr, row);
+          sent++; done++;
+          sentRecipients.push(toAddr.toLowerCase());
+          log(`Row ${i + 1} (Batch ${batchNum}): Sent to ${toAddr}`, "ok");
+        } catch (e) {
+          failed++; done++;
+          log(`Row ${i + 1} (${toAddr}): Failed — ${e.message}`, "err");
+        }
+      }
+
+      updateProgress(done, rows.length, sent, failed);
+
+      if (i < rows.length - 1 && !stopRequested) {
+        const isEndOfBatch = (i + 1) % batchSize === 0;
+        if (isEndOfBatch && batchDelayMin > 0) {
+          const totalMs = batchDelayMin * 60 * 1000;
+          log(`Batch ${batchNum} complete. Waiting ${batchDelayMin} minute(s) before Batch ${batchNum + 1}...`, "warn");
+          let remaining = Math.ceil(totalMs / 1000);
+          while (remaining > 0 && !stopRequested) {
+            $("statusLine").textContent = `Batch ${batchNum} complete — Pausing ${remaining}s before next batch...`;
+            await sleep(1000);
+            remaining--;
+          }
+        } else if (delaySec > 0) {
+          await sleep(delaySec * 1000);
+        }
+      }
+    }
+
+    $("btnStop").classList.add("hidden");
+    $("btnSendAll").disabled = false;
+    if (!stopRequested) {
+      $("statusLine").textContent = `100% Complete — Sent: ${sent}, Errors: ${failed}. Click "Check Bounce / NDR Rate" in a few minutes to scan for bounced emails.`;
+      log(`Campaign finished! Sent: ${sent}, Errors: ${failed}.`, "ok");
+    }
+  };
+
+  // --- Bounce / NDR Checker ---
+  $("btnCheckBounces").onclick = async () => {
+    try {
+      const token = await getToken();
+      $("statusLine").textContent = "Scanning Inbox for Undeliverable / Bounce (NDR) messages...";
+      const url = "https://graph.microsoft.com/v1.0/me/messages?$top=100&$select=subject,receivedDateTime,bodyPreview&$filter=contains(subject,'Undeliverable') or contains(subject,'Delivery Status Notification')";
+      const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+      if (!res.ok) throw new Error(`Graph ${res.status}: ${await res.text()}`);
+      const data = await res.json();
+      const ndrs = data.value || [];
+      let matched = 0;
+      const bounceSet = new Set();
+
+      if (sentRecipients.length > 0) {
+        ndrs.forEach(m => {
+          const txt = `${m.subject} ${m.bodyPreview}`.toLowerCase();
+          sentRecipients.forEach(email => {
+            if (txt.includes(email)) bounceSet.add(email);
+          });
+        });
+        matched = bounceSet.size;
+      } else {
+        matched = ndrs.length;
+      }
+
+      const denom = sentRecipients.length || rows.length || 1;
+      const pct = ((matched / denom) * 100).toFixed(1);
+      $("statBounces").textContent = `${matched} (${pct}%)`;
+      log(`Bounce scan found ${ndrs.length} recent NDR message(s); ${matched} matched current run (${pct}%).`, matched ? "warn" : "ok");
+      $("statusLine").textContent = `Bounce scan complete: ${matched} bounce(s) detected (${pct}%).`;
+    } catch (e) {
+      log(`Bounce check failed: ${e.message}`, "err");
+    }
+  };
+
+  boot();
+</script>
+</body>
+</html>
